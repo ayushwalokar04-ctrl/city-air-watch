@@ -1,0 +1,28 @@
+name: connection-tests
+on: workflow_dispatch
+permissions: {}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      # The fallback is the public sample key from data.gov.in (10 rows max).
+      API_KEY: ${{ secrets.DATA_GOV_KEY || '579b464db66ec23bdd000001cdd3946e44ce4aad7209ff7b23ac571b' }}
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+    steps:
+      - name: Test 2 - fetch the air feed
+        run: |
+          curl -sS --fail-with-body --max-time 60 --retry 3 --retry-all-errors -o air.json \
+            "https://api.data.gov.in/resource/3b01bcb8-0b14-4abf-b6f2-c1bfd384ba69?api-key=$API_KEY&format=json&limit=10" \
+            || { cat air.json; exit 1; }
+          jq -e '.records | length > 0' air.json
+          jq '{total, updated_date, first: .records[0]}' air.json
+      - name: Test 3 - upload to Databricks
+        run: |
+          if [ -z "$DATABRICKS_HOST" ] || [ -z "$DATABRICKS_TOKEN" ]; then
+            echo "::warning::UPLOAD NOT TESTED, Databricks secrets are missing"; exit 0
+          fi
+          curl -sS --fail-with-body --max-time 60 -X PUT \
+            -H "Authorization: Bearer $DATABRICKS_TOKEN" --data-binary @air.json \
+            "${DATABRICKS_HOST%/}/api/2.0/fs/files/Volumes/workspace/default/air_landing/test.json?overwrite=true"
+          echo "UPLOAD PASSED"
